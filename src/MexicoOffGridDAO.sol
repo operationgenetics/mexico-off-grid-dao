@@ -250,18 +250,6 @@ contract MexicoOffGridDAO {
         return true;
     }
 
-    function _contains(bytes memory haystack, bytes memory needle) internal pure returns (bool) {
-        if (needle.length > haystack.length) return false;
-        for (uint i = 0; i <= haystack.length - needle.length; i++) {
-            bool found = true;
-            for (uint j = 0; j < needle.length; j++) {
-                if (haystack[i + j] != needle[j]) { found = false; break; }
-            }
-            if (found) return true;
-        }
-        return false;
-    }
-
     function isPurposeCompliant(string calldata purpose) public pure returns (bool) {
         return bytes(purpose).length > 0 && _isStringCompliant(purpose);
     }
@@ -329,26 +317,20 @@ contract MexicoOffGridDAO {
     }
 
     function updateRoomiePqcPublicKey(bytes calldata newPqcPublicKey) external onlyUpdateWallet {
-        require(newPqcPublicKey.length > 0, "Invalid PQC public key");
-        require(roomieBot != address(0), "Robot not yet linked");
-        roomiePqcPublicKey = newPqcPublicKey;
-        roomiePqcPublicKeyHash = keccak256(newPqcPublicKey);
-        daoPqcPublicKeyHash = roomiePqcPublicKeyHash;
-        emit RoomiePqcKeyUpdated(msg.sender, roomiePqcPublicKeyHash);
+        _updateRoomiePqcPublicKey(newPqcPublicKey);
     }
 
     /// @notice Alias for updateRoomiePqcPublicKey.
     function updateRoomiePqcKey(bytes calldata newPqcPublicKey) external onlyUpdateWallet {
-        require(newPqcPublicKey.length > 0, "Invalid PQC public key");
-        require(roomieBot != address(0), "Robot not yet linked");
-        roomiePqcPublicKey = newPqcPublicKey;
-        roomiePqcPublicKeyHash = keccak256(newPqcPublicKey);
-        daoPqcPublicKeyHash = roomiePqcPublicKeyHash;
-        emit RoomiePqcKeyUpdated(msg.sender, roomiePqcPublicKeyHash);
+        _updateRoomiePqcPublicKey(newPqcPublicKey);
     }
 
     /// @notice Alias (generic DAO key name).
     function updateDaoPqcPublicKey(bytes calldata newPqcPublicKey) external onlyUpdateWallet {
+        _updateRoomiePqcPublicKey(newPqcPublicKey);
+    }
+
+    function _updateRoomiePqcPublicKey(bytes calldata newPqcPublicKey) internal {
         require(newPqcPublicKey.length > 0, "Invalid PQC public key");
         require(roomieBot != address(0), "Robot not yet linked");
         roomiePqcPublicKey = newPqcPublicKey;
@@ -364,13 +346,15 @@ contract MexicoOffGridDAO {
     }
 
     function revokeAndUpdatePermissions() external onlyUpdateWallet {
-        isImmutable = true;
-        updateWallet = address(0);
-        emit PermissionsRevoked(msg.sender);
+        _revoke();
     }
 
     /// @notice Alias.
     function revokeRobotConfigUpdates() external onlyUpdateWallet {
+        _revoke();
+    }
+
+    function _revoke() internal {
         isImmutable = true;
         updateWallet = address(0);
         emit PermissionsRevoked(msg.sender);
