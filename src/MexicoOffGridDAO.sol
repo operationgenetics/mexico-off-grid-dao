@@ -48,6 +48,11 @@ contract MexicoOffGridDAO {
     uint256 public constant PROPOSAL_COST = 50 * 1e18;
     uint256 public constant BIOMETRIC_AUTH_INTERVAL = 60 days; // 1 auth per 2 months
 
+    // Project / milestone / tranche budget limits (hard caps, no drain bypass)
+    uint256 public constant MAX_TRANCHES = 24; // max 24 milestone tranches (4 years @ 60-day intervals)
+    uint256 public constant MAX_TRANCHE_AMOUNT = 500_000_000 * 1e18; // hard per-tranche cap
+    uint256 public constant PROJECT_TOTAL_BUDGET = 5_000_000_000 * 1e18; // hard total project budget cap
+
     // ──────────────────────────── Immutables & State ────────────────────────────
     IERC20 public immutable arbitrumDAI;
     IERC20 public immutable obsToken; // OBS vault token
@@ -113,6 +118,7 @@ contract MexicoOffGridDAO {
     uint256 public lastBiometricAuthTimestamp;
     uint256 public pqcActionNonce;
     mapping(uint256 => bool) public usedPqcLeaf;
+    bool public projectCompleted;
 
     event MemberJoined(address indexed member, uint256 timestamp);
     event LPtokensIssued(address indexed member, uint256 month, uint256 amount);
@@ -126,6 +132,7 @@ contract MexicoOffGridDAO {
     event FundsReleased(address indexed to, uint256 amount, string purpose);
     event HybridPqcSuiteUpdated(string newSuite);
     event PqcLeafConsumed(uint256 indexed leafIndex);
+    event ProjectCompleted(address indexed by, uint256 totalReleased, uint256 timestamp);
 
     modifier onlyUpdateWallet() {
         require(msg.sender == updateWallet && msg.sender == DESIGNATED_UPDATE_WALLET, "Unauthorized: Only designated update wallet");
@@ -394,6 +401,13 @@ contract MexicoOffGridDAO {
         emit PqcLeafConsumed(leafIndex);
     }
 
+    // ──────────────────────────── Project completion gate (robot-only, tightening only) ────────────────────────────
+    function markProjectCompleted() external onlyRoomie {
+        require(!projectCompleted, "Project already completed");
+        projectCompleted = true;
+        emit ProjectCompleted(msg.sender, totalReleased, block.timestamp);
+    }
+
     // ──────────────────────────── Time-Locked Tranche Release (ECDSA + on-chain PQC proof) ────────────────────────────
     function authorizeTrancheAndRelease(
         address to,
@@ -406,10 +420,14 @@ contract MexicoOffGridDAO {
         uint256[] calldata pqcMerkleProof,
         uint256 pqcLeafIndex
     ) external onlyRoomie whenUnlocked {
+        require(!projectCompleted, "Project completed - no further releases");
+        require(trancheCount < MAX_TRANCHES, "Project tranche limit reached");
         require(to != address(0), "Invalid recipient");
         require(amount > 0, "Amount zero");
         require(bytes(purpose).length > 0, "Purpose required");
         require(isPurposeCompliant(purpose), "Purpose violates hardcoded fund-use policy");
+        require(amount <= MAX_TRANCHE_AMOUNT, "Tranche exceeds max budget");
+        require(totalReleased + amount <= PROJECT_TOTAL_BUDGET, "Project total budget exceeded");
         require(roomiePqcPublicKeyHash != bytes32(0), "PQC public key not set - link Roomie hardware first");
         require(amount <= _safeBalanceOf(address(obsToken), address(this)), "Insufficient vault OBS");
         if (lastBiometricAuthTimestamp != 0) {
@@ -430,6 +448,10 @@ contract MexicoOffGridDAO {
         require(obsToken.transfer(to, amount), "OBS transfer failed");
         emit TrancheAuthorized(tid, to, amount, purpose, msg.sender);
         emit FundsReleased(to, amount, purpose);
+        if (trancheCount >= MAX_TRANCHES || totalReleased >= PROJECT_TOTAL_BUDGET) {
+            projectCompleted = true;
+            emit ProjectCompleted(msg.sender, totalReleased, block.timestamp);
+        }
     }
 
     function nextTrancheEligibleAt() external view returns (uint256) {
