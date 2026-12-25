@@ -52,13 +52,13 @@ contract MexicoOffGridDAOComprehensiveTest is Test {
     address roomieBot = address(0x4);
     address recipient = address(0x5);
 
-    address constant OBS_TOKEN_ADDRESS = 0x2D8760e2877148d239a54952A458710553B2B54b;
+    address constant OBS_TOKEN_ADDRESS = 0x57f77AeD5605Be539C055A56fB267D38d794Ec4A;
     address constant DESIGNATED = 0xaF570ce3b32D765b1236635B0f541a7487A1fB8e;
 
     function setUp() public {
         dai = new MockERC20();
         // Deploy DAO with mock DAI address
-        dao = new MexicoOffGridDAO(address(dai), admin);
+        dao = new MexicoOffGridDAO();
 
         // Etch MockERC20 code at OBS_TOKEN_ADDRESS so dao.obsToken() points to a controllable token
         // The dao was constructed with obsToken = IERC20(OBS_TOKEN_ADDRESS). That address currently has no code,
@@ -73,12 +73,28 @@ contract MexicoOffGridDAOComprehensiveTest is Test {
         // We'll interact via MockERC20(OBS_TOKEN_ADDRESS)
     }
 
+
+    uint256 internal _nextLeaf;
+    function _release(address to, uint256 amount, string memory purpose) internal {
+        // mock PQC verifier to accept
+        vm.mockCall(
+            0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588,
+            abi.encodeWithSelector(bytes4(0x0bef247f)),
+            abi.encode(uint8(0))
+        );
+        // also need to mock generic call; mockCall with selector works
+        uint256[] memory empty;
+        vm.prank(roomieBot);
+        dao.authorizeTrancheAndRelease(to, amount, purpose, empty, empty, empty, 0, empty, _nextLeaf++);
+    }
+
     function test_ConstantsMatchSpec() public view {
         assertEq(dao.OBS_TOKEN_ADDRESS(), OBS_TOKEN_ADDRESS, "OBS token mismatch");
         assertEq(dao.DESIGNATED_UPDATE_WALLET(), DESIGNATED, "designated wallet mismatch");
         assertEq(dao.updateWallet(), DESIGNATED, "active updateWallet mismatch");
         assertEq(dao.THRESHOLD_DAI(), 5_000_000_000 * 1e18, "threshold 5B DAI mismatch");
         assertEq(dao.ARBITRUM_ONE_DAI(), 0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1, "Arb DAI canonical mismatch");
+        assertEq(dao.PQC_WOTS_VERIFIER(), 0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588, "PQC verifier mismatch");
         assertEq(dao.LP_MONTHLY_AMOUNT(), 100 * 1e18);
         assertEq(dao.PROPOSAL_COST(), 50 * 1e18);
         assertEq(dao.BIOMETRIC_AUTH_INTERVAL(), 60 days);
@@ -235,18 +251,22 @@ contract MexicoOffGridDAOComprehensiveTest is Test {
         assertEq(dao.getVaultObsBalance(), 600 * 1e18);
 
         // Try tranche before bonding curve unlock -> should revert
+        uint256[] memory empty0;
         vm.prank(roomieBot);
         vm.expectRevert("Bonding curve locked: 5B DAI threshold not reached at OBS token");
-        dao.authorizeTrancheAndRelease(recipient, 100 * 1e18, "Solar battery install tranche 1 San Carlos");
+        dao.authorizeTrancheAndRelease(recipient, 100 * 1e18, "Solar battery install tranche 1 San Carlos", empty0, empty0, empty0, 0, empty0, 999);
 
-        // Simulate bonding curve hitting 5B DAI: mint DAI to OBS_TOKEN_ADDRESS on the mock DAI
-        dai.mint(OBS_TOKEN_ADDRESS, 5_000_000_000 * 1e18);
+        // Simulate bonding curve hitting 5B DAI via OBS token totalDaiCollected()
+        vm.mockCall(
+            OBS_TOKEN_ADDRESS,
+            abi.encodeWithSignature("totalDaiCollected()"),
+            abi.encode(uint256(5_000_000_000 * 1e18))
+        );
         assertTrue(dao.checkFundsUnlocked());
 
         // Now tranche should succeed (first tranche immediate)
         assertTrue(dao.isPurposeCompliant("Solar expansion San Carlos vertical grow"));
-        vm.prank(roomieBot);
-        dao.authorizeTrancheAndRelease(recipient, 100 * 1e18, "Solar PV + battery tranche 1 San Carlos/Guaymas");
+        _release(recipient, 100 * 1e18, "Solar PV + battery tranche 1 San Carlos/Guaymas");
         assertEq(obsToken.balanceOf(recipient), 100 * 1e18);
         assertEq(dao.getVaultObsBalance(), 500 * 1e18);
         assertEq(dao.trancheCount(), 1);
@@ -254,25 +274,27 @@ contract MexicoOffGridDAOComprehensiveTest is Test {
         assertEq(dao.lastBiometricAuthTimestamp(), block.timestamp);
 
         // Second tranche within 60 days should be blocked (mathematical timeout)
+        uint256[] memory empty2;
+        vm.mockCall(0x5158443984BC23AAEdcc920Ee39e3f2fEA1E4588, abi.encodeWithSelector(bytes4(0x0bef247f)), abi.encode(uint8(0)));
         vm.prank(roomieBot);
         vm.expectRevert("Biometric auth only every 60 days - project time-locked");
-        dao.authorizeTrancheAndRelease(recipient, 10 * 1e18, "AWG install tranche 2");
+        dao.authorizeTrancheAndRelease(recipient, 10 * 1e18, "AWG install tranche 2", empty2, empty2, empty2, 0, empty2, _nextLeaf++);
 
         // Warp 60 days, now allowed again (project milestone complete, biometric re-auth)
         vm.warp(block.timestamp + 60 days);
-        vm.prank(roomieBot);
-        dao.authorizeTrancheAndRelease(recipient, 50 * 1e18, "AWG + composting toilets tranche 2");
+        _release(recipient, 50 * 1e18, "AWG + composting toilets tranche 2");
         assertEq(dao.trancheCount(), 2);
         assertEq(dao.totalReleased(), 150 * 1e18);
 
         // Non-roomie cannot call tranche
+        uint256[] memory empty3;
         vm.prank(user1);
         vm.expectRevert("Unauthorized: Only Roomie robot");
-        dao.authorizeTrancheAndRelease(recipient, 1 * 1e18, "malicious");
+        dao.authorizeTrancheAndRelease(recipient, 1 * 1e18, "malicious", empty3, empty3, empty3, 0, empty3, 999);
 
         // Check next eligible
         uint256 next = dao.nextTrancheEligibleAt();
-        assertEq(next, block.timestamp + 60 days);
+        assertEq(next, dao.lastBiometricAuthTimestamp() + dao.BIOMETRIC_AUTH_INTERVAL());
     }
 
     function test_RobotEnforcesProposalExecution() public {
@@ -318,11 +340,10 @@ contract MexicoOffGridDAOComprehensiveTest is Test {
         // If we try to read a non-existent slot, it would be zero - manual check passes if code doesn't store biometric
     }
 
-    function test_DeploySimplicity_ZeroAddressUsesDefaults() public {
-        // Constructor with address(0) should use canonical DAI and deployer as admin
-        MexicoOffGridDAO dao2 = new MexicoOffGridDAO(address(0), address(0));
+    function test_DeploySimplicity_ZeroArgConstructor() public {
+        MexicoOffGridDAO dao2 = new MexicoOffGridDAO();
         assertEq(address(dao2.arbitrumDAI()), dao2.ARBITRUM_ONE_DAI());
-        assertEq(dao2.adminAddress(), address(this));
+        assertEq(dao2.adminAddress(), DESIGNATED);
         assertEq(dao2.updateWallet(), DESIGNATED);
         assertEq(address(dao2.obsToken()), OBS_TOKEN_ADDRESS);
     }

@@ -35,7 +35,7 @@ contract MexicoOffGridDAOTest is Test {
 
     function setUp() public {
         dai = new MockDAI();
-        dao = new MexicoOffGridDAO(address(dai), admin);
+        dao = new MexicoOffGridDAO();
     }
 
     function test_HardcodedMissionAndRules() public view {

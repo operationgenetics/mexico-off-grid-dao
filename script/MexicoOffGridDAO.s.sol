@@ -32,7 +32,7 @@ contract MexicoOffGridDAOScript is Script {
         address daiArg = vm.envOr("ARBITRUM_DAI", address(0));
         address adminArg = vm.envOr("ADMIN_ADDRESS", address(0));
 
-        MexicoOffGridDAO dao = new MexicoOffGridDAO(daiArg, adminArg);
+        MexicoOffGridDAO dao = new MexicoOffGridDAO();
 
         console.log("=== MexicoOffGridDAO Deployed (Arbitrum One) ===");
         console.log("DAO address:", address(dao));
